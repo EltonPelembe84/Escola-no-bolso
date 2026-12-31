@@ -55,6 +55,17 @@ nav button.active{background:var(--navy);color:#fff;border-color:var(--navy)}
 .steps{padding-left:22px;margin:0;color:#475569}
 .steps li{padding:4px 0 4px 3px}
 .note{font-size:.88rem;color:var(--muted);margin:13px 0 0}
+.stats{font-size:.85rem;color:var(--muted);margin:12px 0 0;text-align:center}
+.reviews{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.reviews summary{cursor:pointer;font-weight:700;color:var(--blue)}
+.review{border-bottom:1px solid var(--line);padding:8px 0;font-size:.9rem;overflow-wrap:anywhere}
+.review p{margin:3px 0 0}
+.stars{color:#d97706}
+.review-form{display:grid;gap:8px;margin-top:10px}
+.review-form input,.review-form select,.review-form textarea{width:100%;font:inherit;font-size:1rem;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:#fff}
+.review-form button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:11px;background:var(--navy);color:#fff;cursor:pointer}
+.review-form button:disabled{opacity:.6}
+.form-status{font-size:.85rem;color:var(--muted);margin:0}
 footer{text-align:center;padding:25px 16px;color:#64748b;font-size:.85rem}
 footer strong{color:var(--navy)}
 @media(max-width:520px){
@@ -112,8 +123,12 @@ footer strong{color:var(--navy)}
 "use strict";
 
 // Adiciona novas aplicações a esta lista quando estiverem disponíveis.
+// COLA AQUI o endereço da tua base de dados Firebase (sem / no fim).
+const FIREBASE_URL = "https://escola-no-bolso-default-rtdb.firebaseio.com";
+
 const apps = [
   {
+    id: "elquiz",
     nome: "ElQQuiz",
     categoria: "Inglês",
     descricao: "Aprende inglês com situações do dia a dia em Moçambique, através de desafios e quizzes.",
@@ -155,6 +170,129 @@ function renderCategories() {
   });
 }
 
+const cards = new Map();
+
+async function db(path, options) {
+  const response = await fetch(`${FIREBASE_URL}/${path}.json`, options);
+  if (!response.ok) throw new Error(response.status);
+  return response.json();
+}
+
+async function loadDownloads(app, card) {
+  const total = await db(`downloads/${app.id}`);
+  card.querySelector(".stats").textContent = `⬇ ${total || 0} ${total === 1 ? "download" : "downloads"}`;
+}
+
+async function loadReviews(app, card) {
+  const data = await db(`criticas/${app.id}`);
+  const reviews = Object.values(data || {}).sort((x, y) => y.data - x.data);
+  const average = reviews.reduce((sum, r) => sum + r.estrelas, 0) / reviews.length;
+  card.querySelector("summary").textContent = reviews.length
+    ? `Críticas (${reviews.length}) · ★ ${average.toFixed(1).replace(".", ",")}`
+    : "Críticas (0)";
+  card.querySelector(".review-list").innerHTML = reviews.length
+    ? reviews.slice(0, 20).map(r => `
+      <div class="review">
+        <strong>${escapeHTML(r.nome)}</strong>
+        <span class="stars">${"★".repeat(r.estrelas)}${"☆".repeat(5 - r.estrelas)}</span>
+        <p>${escapeHTML(r.texto)}</p>
+      </div>`).join("")
+    : "<p class=\"form-status\">Ainda não há críticas. Sê o primeiro!</p>";
+}
+
+function createCard(app) {
+  const card = document.createElement("article");
+  card.className = "app-card";
+  const iconContent = app.icone
+    ? `<img src="${escapeHTML(app.icone)}" alt="Ícone de ${escapeHTML(app.nome)}">`
+    : escapeHTML(app.nome.charAt(0).toUpperCase());
+
+  card.innerHTML = `
+    <div class="app-top">
+      <div class="app-icon">${iconContent}</div>
+      <div>
+        <h3>${escapeHTML(app.nome)}</h3>
+        <span class="category">${escapeHTML(app.categoria)}</span>
+      </div>
+    </div>
+    <p class="description">${escapeHTML(app.descricao)}</p>
+    <p class="meta">Versão ${escapeHTML(app.versao)} · ${escapeHTML(app.tamanho)}</p>
+    <a class="download" href="${escapeHTML(app.link)}" target="_blank" rel="noopener noreferrer" aria-label="Descarregar ${escapeHTML(app.nome)}">
+      ↓ Descarregar
+    </a>
+    <p class="stats"></p>
+    <details class="reviews">
+      <summary>Críticas</summary>
+      <div class="review-list"></div>
+      <form class="review-form">
+        <input name="nome" maxlength="40" placeholder="O teu nome" aria-label="O teu nome" required>
+        <select name="estrelas" aria-label="Classificação" required>
+          <option value="">Escolhe as estrelas</option>
+          <option value="5">★★★★★ Excelente</option>
+          <option value="4">★★★★ Bom</option>
+          <option value="3">★★★ Razoável</option>
+          <option value="2">★★ Fraco</option>
+          <option value="1">★ Mau</option>
+        </select>
+        <textarea name="texto" rows="3" maxlength="400" placeholder="Escreve a tua crítica..." aria-label="A tua crítica" required></textarea>
+        <button type="submit">Publicar crítica</button>
+        <p class="form-status" role="status"></p>
+      </form>
+    </details>`;
+
+  const form = card.querySelector("form");
+  const status = form.querySelector(".form-status");
+
+  if (!FIREBASE_URL) {
+    card.querySelector(".stats").textContent = "Contador ainda por ativar";
+    status.textContent = "Críticas disponíveis em breve.";
+    form.querySelector("button").disabled = true;
+    form.addEventListener("submit", event => event.preventDefault());
+    return card;
+  }
+
+  card.querySelector(".download").addEventListener("click", () => {
+    db(`downloads/${app.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ".sv": { increment: 1 } }),
+      keepalive: true
+    }).then(() => loadDownloads(app, card)).catch(() => {});
+  });
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const review = {
+      nome: fields.get("nome").trim(),
+      texto: fields.get("texto").trim(),
+      estrelas: Number(fields.get("estrelas")),
+      data: { ".sv": "timestamp" }
+    };
+    if (!review.nome || !review.texto) {
+      status.textContent = "Preenche o nome e a crítica.";
+      return;
+    }
+    const button = form.querySelector("button");
+    button.disabled = true;
+    status.textContent = "A publicar...";
+    try {
+      await db(`criticas/${app.id}`, { method: "POST", body: JSON.stringify(review) });
+      form.reset();
+      status.textContent = "Obrigado pela tua crítica!";
+      loadReviews(app, card).catch(() => {});
+    } catch {
+      status.textContent = "Não foi possível publicar. Tenta novamente.";
+    }
+    button.disabled = false;
+  });
+
+  loadDownloads(app, card).catch(() => {});
+  loadReviews(app, card).catch(() => {
+    status.textContent = "Não foi possível carregar as críticas.";
+  });
+  return card;
+}
+
 function renderApps() {
   const term = search.value.trim().toLocaleLowerCase("pt");
   const filtered = apps.filter(app => {
@@ -163,32 +301,14 @@ function renderApps() {
     return matchesText && matchesCategory;
   });
 
-  grid.replaceChildren();
   count.textContent = `${filtered.length} ${filtered.length === 1 ? "aplicação" : "aplicações"}`;
   empty.style.display = filtered.length ? "none" : "block";
 
-  filtered.forEach(app => {
-    const card = document.createElement("article");
-    card.className = "app-card";
-    const iconContent = app.icone
-      ? `<img src="${escapeHTML(app.icone)}" alt="Ícone de ${escapeHTML(app.nome)}">`
-      : escapeHTML(app.nome.charAt(0).toUpperCase());
-
-    card.innerHTML = `
-      <div class="app-top">
-        <div class="app-icon">${iconContent}</div>
-        <div>
-          <h3>${escapeHTML(app.nome)}</h3>
-          <span class="category">${escapeHTML(app.categoria)}</span>
-        </div>
-      </div>
-      <p class="description">${escapeHTML(app.descricao)}</p>
-      <p class="meta">Versão ${escapeHTML(app.versao)} · ${escapeHTML(app.tamanho)}</p>
-      <a class="download" href="${escapeHTML(app.link)}" target="_blank" rel="noopener noreferrer" aria-label="Descarregar ${escapeHTML(app.nome)}">
-        ↓ Descarregar
-      </a>`;
-    grid.appendChild(card);
-  });
+  // Cada cartão é criado uma só vez, para não apagar o que o visitante está a escrever.
+  grid.replaceChildren(...filtered.map(app => {
+    if (!cards.has(app.id)) cards.set(app.id, createCard(app));
+    return cards.get(app.id);
+  }));
 }
 
 search.addEventListener("input", renderApps);
